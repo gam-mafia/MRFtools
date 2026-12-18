@@ -3,7 +3,7 @@ pkgdown: 2.2.1
 pkgdown_sha: ~
 articles:
   MRFtools: MRFtools.html
-last_built: 2026-12-18T12:10Z
+last_built: 2026-12-18T12:30Z
 urls:
   reference: https://gam-mafia.github.io/MRFtools/reference
   article: https://gam-mafia.github.io/MRFtools/articles
