@@ -1,3 +1,23 @@
+# Exact matches take precedence. For times rounded differently by seq() or
+# arithmetic, count nodes within a few units of floating-point roundoff.
+check_prw2_nodes <- function(object, at_nodes) {
+  unmatched <- object[!object %in% at_nodes]
+  if (!length(unmatched)) {
+    return(invisible(NULL))
+  }
+  nodes <- sort(as.numeric(at_nodes))
+  # A sequence through zero may miss it by a fraction of a step times eps.
+  # Cap this allowance so a very wide interval cannot mask a missing node.
+  scale <- min(1, diff(nodes))
+  tol <- 4 * .Machine$double.eps * pmax(abs(unmatched), scale)
+  lower <- findInterval(unmatched - tol, nodes, left.open = TRUE)
+  upper <- findInterval(unmatched + tol, nodes)
+  if (any(upper - lower != 1L)) {
+    stop("Each location in `object` must match a unique node in `at_nodes`.",
+         call. = FALSE)
+  }
+}
+
 # The range convention is shared with the continuous Matern 3/2 process.
 # On a lattice, rho is the repeated AR root.
 resolve_prw2_parameters <- function(model, grid, range, rho) {
@@ -9,8 +29,10 @@ resolve_prw2_parameters <- function(model, grid, range, rho) {
   if (model == "prw2") {
     spacing <- mean(dists)
     # Subtracting nearby times far from zero can lose significant digits.
+    # Cap that allowance so a large offset cannot hide unequal steps.
     tol <- max(sqrt(.Machine$double.eps) * spacing,
                .Machine$double.eps * max(abs(grid)))
+    tol <- min(tol, 1e-5 * spacing)
     if (any(abs(dists - spacing) > tol)) {
       stop("The `prw2` grid must be regularly spaced. Include missing steps ",
            "in `at_nodes` or use `cprw2` for irregular locations.", call. = FALSE)
@@ -24,14 +46,15 @@ resolve_prw2_parameters <- function(model, grid, range, rho) {
   }
 
   if (!is.null(rho)) {
-    if (!is.numeric(rho) || length(rho) != 1L || !is.finite(rho) ||
-        rho <= 0 || rho >= 1) {
+    if (!is.numeric(rho) || !is.null(dim(rho)) || length(rho) != 1L ||
+        !is.finite(rho) || rho <= 0 || rho >= 1) {
       stop("`rho` must be a single number strictly between 0 and 1.", call. = FALSE)
     }
     kappa <- -log(rho) / spacing
     range <- sqrt(12) / kappa
   } else {
-    if (!is.numeric(range) || length(range) != 1L || !is.finite(range) || range <= 0) {
+    if (!is.numeric(range) || !is.null(dim(range)) || length(range) != 1L ||
+        !is.finite(range) || range <= 0) {
       stop("`range` must be a single positive finite number.", call. = FALSE)
     }
     kappa <- sqrt(12) / range

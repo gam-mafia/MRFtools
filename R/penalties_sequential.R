@@ -158,9 +158,12 @@
   #remove duplicated object values
   object <- object[!duplicated(object)]
   
-  #If users want to interpolate values to levels not observed in the data, these
-  #levels need to be added back in
-  if (!is.null(at_nodes)) {
+  # Include prediction nodes. Proper walks use the supplied grid verbatim
+  # so a difference due to roundoff cannot introduce an extra node.
+  if (proper && !is.null(at_nodes)) {
+    check_prw2_nodes(object, at_nodes)
+    object <- at_nodes
+  } else if (!is.null(at_nodes)) {
     if (any(!object %in% at_nodes)) {
       stop("`at_nodes` must include all values in `object`.", call. = FALSE)
     }
@@ -175,11 +178,15 @@
   if (proper) {
     if (is.null(node_labels)) {
       node_labels <- as.character(object)
-    } else if (!is.character(node_labels) || length(node_labels) != n) {
+    } else if (!is.character(node_labels) || !is.null(dim(node_labels)) ||
+               length(node_labels) != n) {
       stop("Supply one character `node_labels` entry per node.", call. = FALSE)
     } else if (!is.null(at_nodes)) {
       node_labels <- node_labels[order(at_nodes)]
     }
+    # mgcv compares the complete dimnames, including any names attribute,
+    # with a factor's unnamed levels.
+    node_labels <- unname(node_labels)
     if (model == "cprw2_d") {
       node_labels <- c(node_labels, paste0("d_", node_labels))
     }
