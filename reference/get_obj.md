@@ -1,6 +1,6 @@
-# Extract the original object used to construct an MRF penalty
+# Extract the object stored with an MRF penalty
 
-Extract the original object used to construct an MRF penalty
+Extract the object stored with an MRF penalty
 
 ## Usage
 
@@ -22,4 +22,9 @@ get_obj(object)
 
 ## Value
 
-A length 1 character vector containing the type of MRF penalty.
+The object stored in the penalty configuration, or `NULL` if none was
+stored. For `"prw2"`, `"cprw2"` and `"cprw2_d"` this is the sorted
+numeric grid, including prediction locations supplied in `at_nodes`.
+Each location appears once, including for `"cprw2_d"`, where
+[`get_labels()`](https://gam-mafia.github.io/MRFtools/reference/get_labels.md)
+also includes a second set of labels for derivatives.

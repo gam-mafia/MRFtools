@@ -524,6 +524,157 @@ trend, you would be better served with one of *mgcv*’s standard
 smoothers, and perhaps fit the model using NCV or include an
 autocorrelation process (via `bam()` or `gamm()` say).
 
+## Proper second-order random walks
+
+Suppose we want to model deviations from a long-term mean. An ordinary
+second-order random walk (RW2) leaves straight lines unpenalised. Beyond
+the last observation its expected trajectory continues along the last
+estimated slope, and uncertainty grows with the forecast horizon. A
+proper second-order random walk ([Kabbas et al.
+2026](#ref-kabbas-etal-2026)) allows a local trend to persist for a
+while, then pulls the expected deviation back towards zero. The latent
+process has the same finite marginal variance at every time point.
+
+Choose the model according to how you think the process evolves.
+
+- `"prw2"` models a sequence of equally spaced steps. Its autoregressive
+  coefficients are $`2\rho`$ and $`-\rho^2`$. If observations are
+  missing, supply the complete regular grid in `at_nodes`.
+- `"cprw2"` models a continuous process with Matérn $`\nu = 3/2`$
+  covariance. We can evaluate it at arbitrary times, including
+  irregularly spaced visits.
+- `"cprw2_d"` models the same continuous process jointly with its
+  derivative. The first $`n`$ coefficients are function values and the
+  next $`n`$ are slopes on the linear predictor scale per unit of the
+  original covariate. Use `"cprw2"` if you only need the values, as it
+  integrates out the slopes.
+
+All three take a fixed `range` in the units of the covariate. For
+`"prw2"` you can alternatively specify `rho`, the autoregressive root
+for one step. The discrete and continuous models give different
+correlations even on a regular grid. None of these models is cyclic.
+
+The returned penalty is a dense matrix. At 5,000 locations the joint
+`"cprw2_d"` matrix alone takes about 800 MB. Very close visits relative
+to the range, or poorly scaled slope units, can make the precision
+difficult to compute. A warning means *mgcv* may treat the penalty as
+rank deficient. If the calculation becomes unreliable, the constructor
+stops. Check the spacing, range and units before fitting.
+
+### Predicting across a gap and beyond the last visit
+
+We simulate three measurements per visit. We want predictions on day 6,
+inside a gap, and on days 14 and 18, after observations end.
+
+``` r
+
+days <- rep(c(0, 1, 2.5, 3, 4, 8, 9.5, 10, 11, 12), each = 3)
+visits <- data.frame(
+  day = days,
+  y = 10 + 2 * cos(days / 2) +
+    withr::with_seed(123, rnorm(length(days), sd = 0.3))
+)
+predict_at <- c(6, 14, 18)
+nodes <- sort(unique(c(visits$day, predict_at)))
+```
+
+The order of the factor levels must match the order of the columns of
+$`Q`$. We map each day to its position on the sorted grid and look up
+its label. This also works with custom labels. The constructor allows
+for roundoff when an observation uniquely matches a nearby `at_nodes`
+value. R’s [`match()`](https://rdrr.io/r/base/match.html) uses exact
+equality here, so we use the same grid values for the observations and
+predictions.
+
+``` r
+
+as_node <- function(day, penalty, slope = FALSE) {
+  grid <- get_obj(penalty)
+  labels <- get_labels(penalty)
+  i <- match(day, grid)
+  stopifnot(!anyNA(i))
+  if (slope) {
+    stopifnot(length(labels) == 2L * length(grid))
+    i <- length(grid) + i
+  }
+  factor(labels[i], levels = labels)
+}
+```
+
+The proper penalty has full rank, so we can estimate an intercept
+without forcing the deviations at observed times to sum to zero. A
+one-variable `ti()` term with `mc = FALSE` switches off centring. We
+retain all levels, including days with no observations, and keep one
+coefficient per node.
+
+``` r
+
+fit_visits <- function(penalty) {
+  Q <- get_penalty(penalty)
+  dat <- transform(visits, node = as_node(day, penalty))
+  stopifnot(identical(levels(dat$node), colnames(Q)))
+  gam(
+    y ~ ti(node, bs = "mrf", k = nrow(Q), mc = FALSE, xt = list(penalty = Q)),
+    data = dat, method = "REML", drop.unused.levels = FALSE
+  )
+}
+
+predict_visits <- function(r) {
+  penalty <- mrf_penalty(visits$day, model = "cprw2", range = r,
+                         at_nodes = nodes)
+  fit <- fit_visits(penalty)
+  new_visits <- data.frame(node = as_node(predict_at, penalty))
+  p <- predict(fit, newdata = new_visits, se.fit = TRUE)
+  tibble(range = r, day = predict_at, mean = p$fit, se = p$se.fit)
+}
+
+bind_rows(predict_visits(3), predict_visits(12))
+```
+
+    # A tibble: 6 × 4
+      range   day      mean        se
+      <dbl> <dbl> <dbl[1d]> <dbl[1d]>
+    1     3     6      9.50     1.02
+    2     3    14     11.0      1.12
+    3     3    18     10.6      1.25
+    4    12     6      8.35     0.491
+    5    12    14     12.4      0.907
+    6    12    18     12.2      1.99 
+
+REML estimates the multiplier on the penalty for each chosen range. On
+day 14 the fit with a 12-day range carries the recent upward trend
+further than the fit with a 3-day range. The standard errors describe
+uncertainty in the fitted mean conditional on the chosen range. *mgcv*
+rescales penalties internally, so the raw smoothing parameters depend on
+the scaling of each penalty.
+
+For a `"prw2"` or `"cprw2"` penalty with just two nodes, *mgcv* resets
+`k = 2` in `ti()`. In that case use
+`s(node, bs = "re", xt = list(S = list(Q), rank = 2L))` in the formula
+to fit the same uncentred effect. This is a random-effect term, so
+[`get_mrf()`](https://gam-mafia.github.io/MRFtools/reference/get_mrf.md)
+cannot extract it.
+
+### Estimating a slope in the gap
+
+For `"cprw2_d"`, we keep all $`2n`$ levels even though we observed only
+function values. To obtain the slope on day 6, we use the corresponding
+derivative level and extract the smooth term so the intercept is
+excluded.
+
+``` r
+
+joint <- mrf_penalty(visits$day, model = "cprw2_d", range = 3, at_nodes = nodes)
+day6 <- data.frame(node = as_node(6, joint, slope = TRUE))
+p <- predict(fit_visits(joint), newdata = day6, type = "terms", se.fit = TRUE)
+tibble(day = 6, slope = p$fit[, "ti(node)"], se = p$se.fit[, "ti(node)"])
+```
+
+    # A tibble: 1 × 3
+        day   slope    se
+      <dbl>   <dbl> <dbl>
+    1     6 -0.0762  1.21
+
 ## Phylogenetic smooths
 
 Next, we consider how to include phylogenetic information into a GAM,
@@ -625,7 +776,7 @@ the tree using the `ggtree` package:
 
 ``` r
 
-library(ggtree)
+library("ggtree")
 mu1_tree <- data.frame(label=tree$tip.label, variable = mu1) |>
   full_join(tree,y = _, by = "label")
 
@@ -889,6 +1040,10 @@ However, this model is now unable to make predictions for internal
 nodes.
 
 ## References
+
+Kabbas, Eman, Janet van Niekerk, and Håvard Rue. 2026. *A Proper Random
+Walk Spline Model for Bayesian Smoothing*.
+<https://arxiv.org/abs/2611.16001>.
 
 Pedersen, Eric J, David L Miller, Gavin L Simpson, and Noam Ross. 2019.
 “Hierarchical Generalized Additive Models in Ecology: An Introduction

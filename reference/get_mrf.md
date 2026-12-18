@@ -34,9 +34,13 @@ get_mrf(object, term, ...)
 
 - term:
 
-  character; the MRF term to extract. Can be a partial match to a term,
-  which is matched against the smooth label.
+  Character. The fitted smooth label, such as `"s(node)"` or
+  `"ti(node)"`.
 
 ## Value
 
-A object representing the fitted MRF
+An `"mrf.smooth"` object. For a single-margin
+[`mgcv::ti()`](https://rdrr.io/pkg/mgcv/man/te.html) term, this is its
+MRF margin, which contains the original penalty in `xt$penalty` when
+supplied. The fitted tensor term holds the coefficient indices and the
+rescaled fitting penalty.

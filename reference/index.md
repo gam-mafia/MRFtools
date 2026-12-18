@@ -23,7 +23,7 @@
   : Extract a fitted MRF
 
 - [`get_obj()`](https://gam-mafia.github.io/MRFtools/reference/get_obj.md)
-  : Extract the original object used to construct an MRF penalty
+  : Extract the object stored with an MRF penalty
 
 - [`get_penalty()`](https://gam-mafia.github.io/MRFtools/reference/get_penalty.md)
   : Extract a MRF penalty matrix
@@ -53,7 +53,7 @@
   : MRF penalty from a hclust object
 
 - [`mrf_penalty(`*`<numeric>`*`)`](https://gam-mafia.github.io/MRFtools/reference/mrf_penalty.numeric.md)
-  : Continuous-time random walk MRF penalty from a numeric vector
+  : Sequential MRF penalties from a numeric vector
 
 - [`mrf_penalty(`*`<phylo>`*`)`](https://gam-mafia.github.io/MRFtools/reference/mrf_penalty.phylo.md)
   : MRF penalty from a phylogeny
