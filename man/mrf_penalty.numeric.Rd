@@ -2,11 +2,11 @@
 % Please edit documentation in R/penalties_sequential.R
 \name{mrf_penalty.numeric}
 \alias{mrf_penalty.numeric}
-\title{Continuous-time random walk MRF penalty from a numeric vector}
+\title{Sequential MRF penalties from a numeric vector}
 \usage{
 \method{mrf_penalty}{numeric}(
   object,
-  model = c("rw1", "rw2", "rw2_d", "ar1", "ou"),
+  model = c("rw1", "rw2", "rw2_d", "ar1", "ou", "prw2", "cprw2", "cprw2_d"),
   cyclic = FALSE,
   alpha = NULL,
   rho = NULL,
@@ -16,31 +16,34 @@
   end_dist = NULL,
   delta = FALSE,
   ...,
+  range = NULL,
   type
 )
 }
 \arguments{
-\item{object}{an R object to create the MRF penalty from.}
+\item{object}{Numeric vector of observation locations. Repeated locations
+share a node.}
 
-\item{model}{character; one of "rw1","ou", "ar1",  "rw2", or "rw2_d". "rw1" is a first-order continuous-time random walk model (I.e. Brownian motion). "ou" is the Ornstein-Uhlenbeck (I.e. continuous-time first-order autoregressive model); model = "ou" also requires specifying a value of alpha. "ar1" is a first-order discrete-time autoregressive model, and requires specifying the \code{rho} parameter.  "rw2" is a second-order random-walk model (the "CRW2" model from Rue and Held 2005); it returns a dense precision matrix for the values of the function evaluated at the chosen points. "rw2_d" is a sparse version of "rw2", that includes both the function itself and the derivatives of the function in its precision matrix. See Description
-for details on the models}
+\item{model}{Character string specifying the process. See Details.}
 
-\item{cyclic}{logical; If TRUE, the end points are treated as neighbouring
-each other. See Description for details}
+\item{cyclic}{Logical. If \code{TRUE}, treat the end points as neighbours.}
 
-\item{alpha}{numeric; autoregression parameter for a continuous-time random walk ("ou"). rho must be >0.}
+\item{alpha}{Positive decay parameter for the Ornstein-Uhlenbeck model.}
 
-\item{rho}{numeric; autoregression parameter for a discrete-time random walk ("ar1"). abs(rho) must be < 1 if specified.}
+\item{rho}{Autoregressive coefficient for \code{"ar1"} (absolute value below 1),
+or the repeated root for \code{"prw2"} (strictly between 0 and 1).}
 
-\item{at_nodes}{numeric; what nodes (I.e. object values) that you want to evaluate the penalty at. Must include all values levels specified in \code{object}, but can also include additional levels that you want to evaluate the penalty at (see details).}
+\item{at_nodes}{Numeric vector of node locations, including all locations in
+\code{object} and any additional locations for prediction.}
 
-\item{node_labels}{character; a vector of alternative labels for the levels
-of the factor.}
+\item{node_labels}{Optional character vector of unique labels. For proper
+second-order walks these correspond to \code{at_nodes} in the supplied order,
+or to the sorted unique observation locations if \code{at_nodes} is omitted.}
 
-\item{end_points}{numeric; an optional vector of length 2 providing the end
-points of the period of cycle.}
+\item{end_points}{Optional numeric vector of length two giving the endpoints
+of a cycle.}
 
-\item{end_dist}{numeric;}
+\item{end_dist}{Numeric distance closing the cycle.}
 
 \item{delta}{numeric or logical; either the numeric value to add to the
 diagonal of the MRF penalty matrix, or a logical value indicating if such
@@ -49,10 +52,49 @@ the penalty matrix.}
 
 \item{...}{arguments passed to other methods.}
 
+\item{range}{Positive, finite practical correlation range for a proper
+second-order random walk, in the same units as \code{object}. Supply by name.}
+
 \item{type}{character; deprecated. Use, \code{model} instead.}
 }
+\value{
+A labelled \code{mrf_penalty} matrix. Models ending in \verb{_d} include
+derivative nodes after all function values, with labels prefixed by
+\code{d_}. For \code{"cprw2_d"} the derivatives are in the original covariate units.
+For the proper models \code{\link[=get_obj]{get_obj()}} returns the sorted grid and \code{\link[=get_model]{get_model()}}
+returns the model and its resolved parameters.
+}
 \description{
-Models one-dimensional numeric vectors as random-walk models.
+Constructs a precision matrix for a one-dimensional sequence of locations.
+}
+\details{
+\itemize{
+\item \code{"rw1"} is Brownian motion, \code{"ou"} is an Ornstein-Uhlenbeck process
+(requires \code{alpha}), and \code{"ar1"} is a discrete AR(1) process (requires \code{rho}).
+\item \code{"rw2"} and \code{"rw2_d"} are continuous-time intrinsic second-order random
+walks (the integrated Wiener process).
+\item \code{"prw2"} is the discrete stationary model
+\eqn{(1 - \rho B)^2 f_t = \epsilon_t}, where \eqn{B} is the backshift
+operator. Supply exactly one of \code{range} and \code{rho}. The complete grid must
+be equally spaced. Use \code{at_nodes} to include missing steps. For spacing
+\eqn{h}, \eqn{\rho = \exp(-\sqrt{12}h / r)} and the lag-one correlation
+is \eqn{2\rho/(1+\rho^2)}.
+\item \code{"cprw2"} and \code{"cprw2_d"} are exact stationary continuous-time models
+for arbitrary spacings. Supply \code{range} (\eqn{r}). The correlation at
+distance \eqn{h} is \eqn{(1 + \kappa h)\exp(-\kappa h)}, with
+\eqn{\kappa = \sqrt{12}/r} (Matern smoothness 3/2).
+}
+
+The three proper models require at least two distinct nodes and use
+\code{cyclic = FALSE} and \code{delta = FALSE}. Function values have unit stationary
+marginal variance before any constraints or rescaling by the fitting
+software. The range is fixed when the penalty is constructed. To fit the
+full process without centring in mgcv, use a one-margin
+\code{ti(node, bs = "mrf", k = nrow(Q), mc = FALSE, xt = list(penalty = Q))}
+with all labels of \code{Q} as factor levels and \code{drop.unused.levels = FALSE}.
+For \code{"cprw2_d"} retain the derivative levels even when only function values
+are observed. Very close nodes relative to the range can cause numerical
+rank loss. The joint penalty is also sensitive to the units of the slopes.
 }
 \examples{
 # create some test data
@@ -78,4 +120,18 @@ p4
 # Discrete-time autoregressive model with negative 1st order autocorrelation
 p5 <- mrf_penalty(x_disc, model = "ar1", rho = -0.5)
 
+# A regular grid with two unobserved steps
+p6 <- mrf_penalty(c(1, 2, 4, 6), model = "prw2", range = 3, at_nodes = 1:6)
+get_model(p6)
+
+# Exact continuous-time penalties with and without derivative nodes
+time <- c(0, 0.1, 0.5, 1.2, 2)
+p7 <- mrf_penalty(time, model = "cprw2", range = 1)
+p8 <- mrf_penalty(time, model = "cprw2_d", range = 1)
+get_labels(p8)
+}
+\references{
+Kabbas, E., van Niekerk, J. and Rue, H. (2026).
+A Proper Random Walk Spline Model for Bayesian Smoothing.
+\doi{10.48550/arXiv.2611.16001}
 }

@@ -326,24 +326,12 @@
     length(indices)< nrow(mat)
   )
   
-  xx <- mat[indices,indices]
-  xy <- mat[indices, -indices]
-  yy <- mat[-indices, -indices]
-  if(nrow(yy) ==1){
-    if(yy[1,1] == 0) {
-      stop("submatrix is not invertable",call. = FALSE)
-    } else{
-      yy_inv <- 1/yy
-    }
-  } else if(Matrix::rankMatrix(yy,method = "qr") < nrow(yy)){
-    stop("submatrix is not invertable",call. = FALSE)
-  } else{
-    yy_inv <- solve(yy)
-  }
-  
-  xx_sub <- xx - xy %*% yy_inv %*% Matrix::t(xy)
-  
-  xx_sub
+  xx <- mat[indices, indices, drop = FALSE]
+  xy <- mat[indices, -indices, drop = FALSE]
+  yy <- mat[-indices, -indices, drop = FALSE]
+  # Form the Schur complement by solving for all right-hand sides together.
+  correction <- xy %*% Matrix::solve(yy, Matrix::t(xy))
+  Matrix::forceSymmetric(xx - correction)
 }
 
 #' @title Add zeros onto numeric factor level names

@@ -370,6 +370,91 @@ m3_rw1 |>
 
 While this is of interest in developign an understanding of how MRF smooths work, for practical purposes it is of limited interest in this case. The choice of `k = 20` is not the *optimal* complexity for these data --- we already saw that optimal function used ~20 EDF --- and as a user you are free to set `k` to whatever value you want (as long as it is less $n_t$ and greater than 2.) If you want to obtained a smooth trend, you would be better served with one of *mgcv*'s standard smoothers, and perhaps fit the model using NCV or include an autocorrelation process (via `bam()` or `gamm()` say).
 
+## Proper second-order random walks
+
+Suppose we want to model deviations from a long-term mean. An ordinary
+second-order random walk (RW2) leaves straight lines unpenalised. Beyond the
+last observation its expected trajectory continues along the last estimated
+slope, and uncertainty grows with the forecast horizon. A proper second-order
+random walk [@kabbas-etal-2026] allows a local trend to persist for a while,
+then pulls the expected deviation back towards zero. The latent process has
+the same finite marginal variance at every time point.
+
+Choose the model according to how you think the process evolves.
+
+* `"prw2"` models a sequence of equally spaced steps. Its autoregressive
+  coefficients are $2\rho$ and $-\rho^2$. If observations are missing,
+  supply the complete regular grid in `at_nodes`.
+* `"cprw2"` models a continuous process with Matérn $\nu = 3/2$ covariance.
+  We can evaluate it at arbitrary times, including irregularly spaced visits.
+* `"cprw2_d"` models the same continuous process jointly with its derivative.
+  The first $n$ coefficients are function values and the next $n$ are slopes
+  on the linear predictor scale per unit of the original covariate. Use
+  `"cprw2"` if you only need the values, as it integrates out the slopes.
+
+All three take a fixed `range` in the units of the covariate. For `"prw2"`
+you can alternatively specify `rho`, the autoregressive root for one step.
+The discrete and continuous models give different correlations even on a
+regular grid. None of these models is cyclic.
+
+### Predicting across a gap and beyond the last visit
+
+We simulate three measurements per visit. We want predictions on day 6,
+inside a gap, and on days 14 and 18, after observations end.
+
+```{r}
+#| label: proper-rw2-visits
+days <- rep(c(0, 1, 2.5, 3, 4, 8, 9.5, 10, 11, 12), each = 3)
+visits <- data.frame(
+  day = days,
+  y = 10 + 2 * cos(days / 2) +
+    withr::with_seed(123, rnorm(length(days), sd = 0.3))
+)
+predict_at <- c(6, 14, 18)
+nodes <- sort(unique(c(visits$day, predict_at)))
+```
+
+We include the prediction times in the penalty and retain their factor levels
+when fitting. The proper penalty has full rank, so we can estimate an intercept
+without forcing the deviations at the observed times to sum to zero. A
+one-variable `ti()` term with `mc = FALSE` switches off this centring constraint.
+Setting `k = nrow(Q)` keeps one coefficient per node.
+
+```{r}
+#| label: proper-rw2-range
+predict_visits <- function(r) {
+  penalty <- mrf_penalty(visits$day, model = "cprw2", range = r,
+                         at_nodes = nodes)
+  Q <- get_penalty(penalty)
+  as_node <- function(day) {
+    factor(day, levels = get_obj(penalty), labels = get_labels(penalty))
+  }
+  fit <- gam(
+    y ~ ti(node, bs = "mrf", k = nrow(Q), mc = FALSE, xt = list(penalty = Q)),
+    data = transform(visits, node = as_node(day)),
+    method = "REML", drop.unused.levels = FALSE
+  )
+  new_visits <- data.frame(node = as_node(predict_at))
+  p <- predict(fit, newdata = new_visits, se.fit = TRUE)
+  tibble(range = r, day = predict_at, mean = p$fit, se = p$se.fit)
+}
+
+bind_rows(predict_visits(3), predict_visits(12))
+```
+
+REML estimates the multiplier on the penalty for each chosen range. On day
+14 the fit with a 12-day range carries the recent upward trend further than
+the fit with a 3-day range.
+The standard errors describe uncertainty in the fitted mean conditional on
+the chosen range. *mgcv* rescales penalties internally, so the raw smoothing
+parameters depend on the scaling of each penalty.
+
+For `"cprw2_d"`, keep all $2n$ factor levels even if every observation is
+a function value. With the default labels, use
+`factor(visits$day, levels = get_labels(penalty))`. The unused `d_` levels
+let us predict slopes. For example, to estimate the slope on day 6, predict
+at `"d_6"` with `type = "terms"` so that the intercept is excluded.
+
 ## Phylogenetic smooths
 
 Next, we consider how to include phylogenetic information into a GAM, such that genetically more-similar species are assumed to have more similar response values than more genetically distant taxa. We could include species identity as a random intercept term in the model, but individual species means (intercepts) would be shrunk more or less to 0; nothing would help pull genetically similar taxa toward one another. A Gaussian MRF is a general way to represent graphical information, which makes it ideal for representing phylogenetic trees.
@@ -432,7 +517,7 @@ We can visualize the distribution of true means of the two traits across the tre
 
 ```{r}
 #| label: plot-trait-trees
-library(ggtree)
+library("ggtree")
 mu1_tree <- data.frame(label=tree$tip.label, variable = mu1) |>
   full_join(tree,y = _, by = "label")
 
