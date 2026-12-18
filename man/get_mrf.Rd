@@ -25,11 +25,14 @@ for objects of classes \code{gam}, \code{bam}, and \code{gamm}, and GAMMs fitted
 
 \item{...}{Arguments passed to other methods.}
 
-\item{term}{character; the MRF term to extract. Can be a partial match to a
-term, which is matched against the smooth label.}
+\item{term}{Character. The fitted smooth label, such as \code{"s(node)"} or
+\code{"ti(node)"}.}
 }
 \value{
-A object representing the fitted MRF
+An \code{"mrf.smooth"} object. For a single-margin \code{\link[mgcv:ti]{mgcv::ti()}} term,
+this is its MRF margin, which contains the original penalty in
+\code{xt$penalty} when supplied. The fitted tensor term holds the coefficient
+indices and the rescaled fitting penalty.
 }
 \description{
 Extract a fitted MRF

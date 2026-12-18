@@ -1,24 +1,94 @@
 
 
-#' @title Continuous-time random walk MRF penalty from a numeric vector
+#' @title Sequential MRF penalties from a numeric vector
 #'
-#' @param model character; one of "rw1","ou", "ar1",  "rw2", or "rw2_d". "rw1" is a first-order continuous-time random walk model (I.e. Brownian motion). "ou" is the Ornstein-Uhlenbeck (I.e. continuous-time first-order autoregressive model); model = "ou" also requires specifying a value of alpha. "ar1" is a first-order discrete-time autoregressive model, and requires specifying the `rho` parameter.  "rw2" is a second-order random-walk model (the "CRW2" model from Rue and Held 2005); it returns a dense precision matrix for the values of the function evaluated at the chosen points. "rw2_d" is a sparse version of "rw2", that includes both the function itself and the derivatives of the function in its precision matrix. See Description
-#'   for details on the models
-#' @param cyclic logical; If TRUE, the end points are treated as neighbouring
-#'   each other. See Description for details
-#' @param rho numeric; autoregression parameter for a discrete-time random walk ("ar1"). abs(rho) must be < 1 if specified.
-#' @param alpha numeric; autoregression parameter for a continuous-time random walk ("ou"). rho must be >0. 
-#' @param at_nodes numeric; what nodes (I.e. object values) that you want to evaluate the penalty at. Must include all values levels specified in `object`, but can also include additional levels that you want to evaluate the penalty at (see details).
-#' @param end_points numeric; an optional vector of length 2 providing the end
-#'   points of the period of cycle.
-#' @param end_dist numeric;
+#' @param object Numeric vector of observation locations. Repeated locations
+#'   share a node.
+#' @param model Character string specifying the process. See Details.
+#' @param cyclic Logical. If `TRUE`, treat the end points as neighbours.
+#' @param rho Autoregressive coefficient for `"ar1"` (absolute value below 1),
+#'   or the repeated root for `"prw2"` (strictly between 0 and 1).
+#' @param alpha Positive decay parameter for the Ornstein-Uhlenbeck model.
+#' @param range Positive, finite practical correlation range for a proper
+#'   second-order random walk, in the same units as `object`. Supply by name.
+#' @param at_nodes Numeric vector of node locations, including all locations in
+#'   `object` and any additional locations for prediction. For proper walks,
+#'   observations match the supplied grid exactly or, for floating-point
+#'   roundoff, to a unique nearby node. Use the grid values themselves when
+#'   constructing factors for fitting and prediction.
+#' @param node_labels Optional character vector of unique labels. For proper
+#'   second-order walks these correspond to `at_nodes` in the supplied order,
+#'   or to the sorted unique observation locations if `at_nodes` is omitted.
+#' @param end_points Optional numeric vector of length two giving the endpoints
+#'   of a cycle.
+#' @param end_dist Numeric distance closing the cycle.
 #'
 #' @inheritParams mrf_penalty.factor
 #'
 #' @export
 #'
 #' @description
-#' Models one-dimensional numeric vectors as random-walk models.
+#' Constructs a precision matrix for a one-dimensional sequence of locations.
+#'
+#' @details
+#' * `"rw1"` is Brownian motion, `"ou"` is an Ornstein-Uhlenbeck process
+#'   (requires `alpha`), and `"ar1"` is a discrete AR(1) process (requires `rho`).
+#' * `"rw2"` and `"rw2_d"` are continuous-time intrinsic second-order random
+#'   walks (the integrated Wiener process).
+#' * `"prw2"` is the discrete stationary model
+#'   \eqn{(1 - \rho B)^2 f_t = \epsilon_t}, where \eqn{B} is the backshift
+#'   operator. Supply exactly one of `range` and `rho`. The complete grid must
+#'   be equally spaced. Use `at_nodes` to include missing steps. For spacing
+#'   \eqn{h}, \eqn{\rho = \exp(-\sqrt{12}h / r)} and the lag-one correlation
+#'   is \eqn{2\rho/(1+\rho^2)}.
+#' * `"cprw2"` and `"cprw2_d"` are exact stationary continuous-time models
+#'   for arbitrary spacings. Supply `range` (\eqn{r}). The correlation at
+#'   distance \eqn{h} is \eqn{(1 + \kappa h)\exp(-\kappa h)}, with
+#'   \eqn{\kappa = \sqrt{12}/r} (Matern smoothness 3/2).
+#'
+#' The three proper models require at least two distinct nodes and use
+#' `cyclic = FALSE` and `delta = FALSE`. Function values have unit stationary
+#' marginal variance before any constraints or rescaling by the fitting
+#' software. The range is fixed when the penalty is constructed.
+#'
+#' @section Fitting proper walks in mgcv:
+#' For `Q <- get_penalty(penalty)`, check that
+#' `identical(levels(node), colnames(Q))`. A different order can silently
+#' apply the penalty to the wrong nodes. Retain all prediction and derivative
+#' levels with `drop.unused.levels = FALSE`.
+#'
+#' For three or more coefficients, fit the uncentred term with
+#' `ti(node, bs = "mrf", k = nrow(Q), mc = FALSE, xt = list(penalty = Q))`.
+#' For a two-node `"prw2"` or `"cprw2"` penalty, `ti()` resets `k = 2`.
+#' Use `s(node, bs = "re", xt = list(S = list(Q), rank = 2L))` for this
+#' case. This fits a random effect, so [get_mrf()] cannot extract it.
+#'
+#' For slopes, predict at the derivative labels with `type = "terms"` and
+#' select the proper walk's column to exclude the intercept and other terms.
+#'
+#' @section Numerical considerations:
+#' Closely spaced nodes relative to the range can cause numerical rank loss.
+#' For `"cprw2_d"`, the units of the derivatives also affect conditioning.
+#' The constructor warns when mgcv may treat the penalty as rank deficient
+#' and stops when the precision cannot be computed reliably. Check the
+#' spacing, range and units if either occurs.
+#'
+#' For closely spaced nodes, `"cprw2"` uses a Cholesky factorisation of the
+#' value covariance to avoid losing precision when integrating out slopes.
+#' This can take longer than the usual calculation on large grids.
+#'
+#' The returned matrix is dense. At 5,000 locations the `"cprw2_d"` penalty
+#' has 10,000 rows and columns and needs about 800 MB just for its entries.
+#'
+#' @return A labelled `mrf_penalty` matrix. Models ending in `_d` include
+#'   derivative nodes after all function values, with labels prefixed by
+#'   `d_`. For `"cprw2_d"` the derivatives are in the original covariate units.
+#'   For the proper models [get_obj()] returns the sorted grid and [get_model()]
+#'   returns the model and its resolved parameters.
+#'
+#' @references Kabbas, E., van Niekerk, J. and Rue, H. (2026).
+#'   A Proper Random Walk Spline Model for Bayesian Smoothing.
+#'   \doi{10.48550/arXiv.2611.16001}
 #'
 #' @examples
 #' # create some test data
@@ -43,10 +113,24 @@
 #' 
 #' # Discrete-time autoregressive model with negative 1st order autocorrelation
 #' p5 <- mrf_penalty(x_disc, model = "ar1", rho = -0.5)
-#' 
+#'
+#' # A regular grid with two unobserved steps
+#' p6 <- mrf_penalty(c(1, 2, 4, 6), model = "prw2", range = 3, at_nodes = 1:6)
+#' get_model(p6)
+#'
+#' # Exact continuous-time penalties with and without derivative nodes
+#' time <- c(0, 0.1, 0.5, 1.2, 2)
+#' p7 <- mrf_penalty(time, model = "cprw2", range = 1)
+#' p8 <- mrf_penalty(time, model = "cprw2_d", range = 1, at_nodes = c(time, 0.8))
+#' # Map observations and prediction times to the same ordered levels
+#' grid <- get_obj(p8)
+#' labels <- get_labels(p8)
+#' node <- factor(labels[match(time, grid)], levels = labels)
+#' stopifnot(!anyNA(node), identical(levels(node), colnames(p8)))
+#' slope <- factor(labels[length(grid) + match(0.8, grid)], levels = labels)
 `mrf_penalty.numeric` <- function(
     object,
-    model = c("rw1", "rw2", "rw2_d", "ar1", "ou"),
+    model = c("rw1", "rw2", "rw2_d", "ar1", "ou", "prw2", "cprw2", "cprw2_d"),
     cyclic = FALSE,
     alpha = NULL,
     rho = NULL,
@@ -56,10 +140,30 @@
     end_dist = NULL,
     delta = FALSE,
     ...,
+    range = NULL,
     type
 ) {
   delta <- check_delta(delta)
   model <- match.arg(model)
+  proper <- model %in% c("prw2", "cprw2", "cprw2_d")
+  if (proper) {
+    rlang::check_dots_empty()
+    if (!isFALSE(cyclic) || !is.null(end_points) || !is.null(end_dist)) {
+      stop("Proper walks do not support `cyclic`, `end_points` or `end_dist`.", call. = FALSE)
+    }
+    if (!isTRUE(delta == 0) || !is.null(alpha)) {
+      stop("Proper walks require zero `delta` and no `alpha`.", call. = FALSE)
+    }
+    if (!is.null(dim(object)) || any(!is.finite(object))) {
+      stop("`object` must be a vector of finite locations.", call. = FALSE)
+    }
+    if (!is.null(at_nodes) && (!is.numeric(at_nodes) || !is.null(dim(at_nodes)) ||
+        any(!is.finite(at_nodes)) || anyDuplicated(at_nodes))) {
+      stop("`at_nodes` must contain unique, finite numeric locations.", call. = FALSE)
+    }
+  } else if (!is.null(range)) {
+    stop("`range` applies only to proper second-order walks.", call. = FALSE)
+  }
   
   if (model == "ou") {
     #ou model needs to have 'alpha' specified
@@ -85,16 +189,14 @@
   #remove duplicated object values
   object <- object[!duplicated(object)]
   
-  #If users want to interpolate values to levels not observed in the data, these
-  #levels need to be added back in
-  if (!is.null(at_nodes)) {
+  # Include prediction nodes. Proper walks use the supplied grid verbatim
+  # so a difference due to roundoff cannot introduce an extra node.
+  if (proper && !is.null(at_nodes)) {
+    check_prw2_nodes(object, at_nodes)
+    object <- at_nodes
+  } else if (!is.null(at_nodes)) {
     if (any(!object %in% at_nodes)) {
-      stop(
-        "`at_nodes` must include all values included in `object`",
-        class(object)[[1L]],
-        ">",
-        call. = FALSE
-      )
+      stop("`at_nodes` must include all values in `object`.", call. = FALSE)
     }
     new_nodes <- at_nodes[!at_nodes %in% object]
     object <- c(object, new_nodes)
@@ -103,6 +205,44 @@
   #make sure the values are sorted
   object <- sort(object)
   n <- length(object)
+
+  if (proper) {
+    if (is.null(node_labels)) {
+      node_labels <- as.character(object)
+    } else if (!is.character(node_labels) || !is.null(dim(node_labels)) ||
+               length(node_labels) != n) {
+      stop("Supply one character `node_labels` entry per node.", call. = FALSE)
+    } else if (!is.null(at_nodes)) {
+      node_labels <- node_labels[order(at_nodes)]
+    }
+    # mgcv compares the complete dimnames, including any names attribute,
+    # with a factor's unnamed levels.
+    node_labels <- unname(node_labels)
+    if (model == "cprw2_d") {
+      node_labels <- c(node_labels, paste0("d_", node_labels))
+    }
+    if (anyNA(node_labels) || any(!nzchar(node_labels)) || anyDuplicated(node_labels)) {
+      stop("All `node_labels`, including derivative labels, must be unique and non-empty.",
+           call. = FALSE)
+    }
+
+    # Keep distances in the units of range, before median scaling below.
+    grid <- as.numeric(object)
+    params <- resolve_prw2_parameters(model, grid, range, rho)
+    pen <- if (model == "prw2") {
+      prec_prw2(n, params$rho)
+    } else {
+      prec_cprw2(grid, params$kappa, derivs = model == "cprw2_d")
+    }
+    pen <- as.matrix(pen)
+    variance_sum <- if (model == "cprw2_d") n * (1 + params$kappa^2) else n
+    check_prw2_precision(pen, variance_sum)
+    config <- mrf_config(
+      type = "sequential", model = model, params = params,
+      node_labels = node_labels, delta = delta, obj = object
+    )
+    return(as_mrf_penalty(pen, config))
+  }
   
   #dealing with possible misspecification of end_dist, end_points for cyclic
   #penalties
@@ -136,7 +276,7 @@
       }
     } else {
       #if end points not declared, set them to the end points of the object
-      end_points <- range(object)
+      end_points <- base::range(object)
     }
   }
   
@@ -167,7 +307,7 @@
     # set the distance between the first and last observed value to the
     # distance between them, accounting for potentially excluded end points
     # in the observed data
-    obs_end_diff <- end_dist + sum(abs(range(object) - end_points))
+    obs_end_diff <- end_dist + sum(abs(base::range(object) - end_points))
     i <- c(i, 1)
     j <- c(j, n)
     diffs <- c(diffs, obs_end_diff)

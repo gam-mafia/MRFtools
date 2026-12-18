@@ -7,7 +7,10 @@
 #'   [gamm4::gamm4()].
 #' @param ... Arguments passed to other methods.
 #'
-#' @return A object representing the fitted MRF
+#' @return An `"mrf.smooth"` object. For a single-margin [mgcv::ti()] term,
+#'   this is its MRF margin, which contains the original penalty in
+#'   `xt$penalty` when supplied. The fitted tensor term holds the coefficient
+#'   indices and the rescaled fitting penalty.
 #'
 #' @export
 `get_mrf` <- function(object, ...) {
@@ -50,9 +53,8 @@
   get_mrf(object, ...)
 }
 
-## TODO: Add documentation
-#' @param term character; the MRF term to extract. Can be a partial match to a
-#'   term, which is matched against the smooth label.
+#' @param term Character. The fitted smooth label, such as `"s(node)"` or
+#'   `"ti(node)"`.
 #'
 #' @export
 #' @rdname get_mrf
@@ -61,9 +63,18 @@
 `get_mrf.gam` <- function(object, term, ...) {
   ids <- which_smooths(object, term)
   smooths <- get_smooths_by_id(object, ids)
-  mrfs <- vapply(smooths, FUN = is_mrf_smooth, FUN.VALUE = logical(1))
-  smooths <- smooths[[mrfs]]
-  smooths
+  smooths <- lapply(smooths, function(sm) {
+    if (inherits(sm, "tensor.smooth") && isTRUE(sm$inter) &&
+        length(sm$margin) == 1L) {
+      return(sm$margin[[1L]])
+    }
+    sm
+  })
+  mrfs <- Filter(is_mrf_smooth, smooths)
+  if (length(mrfs) != 1L) {
+    stop("`term` must match exactly one MRF smooth.", call. = FALSE)
+  }
+  mrfs[[1L]]
 }
 
 ## TODO: Add documentation
@@ -162,11 +173,15 @@
   get_type(get_config(object))
 }
 
-#' @title Extract the original object used to construct an MRF penalty
+#' @title Extract the object stored with an MRF penalty
 #'
 #' @param object an object of class `"mrf_penalty"` or `"mrf_config"`.
 #'
-#' @return A length 1 character vector containing the type of MRF penalty.
+#' @return The object stored in the penalty configuration, or `NULL` if none
+#'   was stored. For `"prw2"`, `"cprw2"` and `"cprw2_d"` this is the sorted
+#'   numeric grid, including prediction locations supplied in `at_nodes`.
+#'   Each location appears once, including for `"cprw2_d"`, where [get_labels()]
+#'   also includes a second set of labels for derivatives.
 #'
 #' @export
 `get_obj` <- function(object) {
