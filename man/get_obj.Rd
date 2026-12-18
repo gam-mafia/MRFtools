@@ -4,7 +4,7 @@
 \alias{get_obj}
 \alias{get_obj.mrf_config}
 \alias{get_obj.mrf_penalty}
-\title{Extract the original object used to construct an MRF penalty}
+\title{Extract the object stored with an MRF penalty}
 \usage{
 get_obj(object)
 
@@ -16,8 +16,12 @@ get_obj(object)
 \item{object}{an object of class \code{"mrf_penalty"} or \code{"mrf_config"}.}
 }
 \value{
-A length 1 character vector containing the type of MRF penalty.
+The object stored in the penalty configuration, or \code{NULL} if none
+was stored. For \code{"prw2"}, \code{"cprw2"} and \code{"cprw2_d"} this is the sorted
+numeric grid, including prediction locations supplied in \code{at_nodes}.
+Each location appears once, including for \code{"cprw2_d"}, where \code{\link[=get_labels]{get_labels()}}
+also includes a second set of labels for derivatives.
 }
 \description{
-Extract the original object used to construct an MRF penalty
+Extract the object stored with an MRF penalty
 }

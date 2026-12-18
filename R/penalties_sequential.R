@@ -12,7 +12,10 @@
 #' @param range Positive, finite practical correlation range for a proper
 #'   second-order random walk, in the same units as `object`. Supply by name.
 #' @param at_nodes Numeric vector of node locations, including all locations in
-#'   `object` and any additional locations for prediction.
+#'   `object` and any additional locations for prediction. For proper walks,
+#'   observations match the supplied grid exactly or, for floating-point
+#'   roundoff, to a unique nearby node. Use the grid values themselves when
+#'   constructing factors for fitting and prediction.
 #' @param node_labels Optional character vector of unique labels. For proper
 #'   second-order walks these correspond to `at_nodes` in the supplied order,
 #'   or to the sorted unique observation locations if `at_nodes` is omitted.
@@ -46,13 +49,36 @@
 #' The three proper models require at least two distinct nodes and use
 #' `cyclic = FALSE` and `delta = FALSE`. Function values have unit stationary
 #' marginal variance before any constraints or rescaling by the fitting
-#' software. The range is fixed when the penalty is constructed. To fit the
-#' full process without centring in mgcv, use a one-margin
-#' `ti(node, bs = "mrf", k = nrow(Q), mc = FALSE, xt = list(penalty = Q))`
-#' with all labels of `Q` as factor levels and `drop.unused.levels = FALSE`.
-#' For `"cprw2_d"` retain the derivative levels even when only function values
-#' are observed. Very close nodes relative to the range can cause numerical
-#' rank loss. The joint penalty is also sensitive to the units of the slopes.
+#' software. The range is fixed when the penalty is constructed.
+#'
+#' @section Fitting proper walks in mgcv:
+#' For `Q <- get_penalty(penalty)`, check that
+#' `identical(levels(node), colnames(Q))`. A different order can silently
+#' apply the penalty to the wrong nodes. Retain all prediction and derivative
+#' levels with `drop.unused.levels = FALSE`.
+#'
+#' For three or more coefficients, fit the uncentred term with
+#' `ti(node, bs = "mrf", k = nrow(Q), mc = FALSE, xt = list(penalty = Q))`.
+#' For a two-node `"prw2"` or `"cprw2"` penalty, `ti()` resets `k = 2`.
+#' Use `s(node, bs = "re", xt = list(S = list(Q), rank = 2L))` for this
+#' case. This fits a random effect, so [get_mrf()] cannot extract it.
+#'
+#' For slopes, predict at the derivative labels with `type = "terms"` and
+#' select the proper walk's column to exclude the intercept and other terms.
+#'
+#' @section Numerical considerations:
+#' Closely spaced nodes relative to the range can cause numerical rank loss.
+#' For `"cprw2_d"`, the units of the derivatives also affect conditioning.
+#' The constructor warns when mgcv may treat the penalty as rank deficient
+#' and stops when the precision cannot be computed reliably. Check the
+#' spacing, range and units if either occurs.
+#'
+#' For closely spaced nodes, `"cprw2"` uses a Cholesky factorisation of the
+#' value covariance to avoid losing precision when integrating out slopes.
+#' This can take longer than the usual calculation on large grids.
+#'
+#' The returned matrix is dense. At 5,000 locations the `"cprw2_d"` penalty
+#' has 10,000 rows and columns and needs about 800 MB just for its entries.
 #'
 #' @return A labelled `mrf_penalty` matrix. Models ending in `_d` include
 #'   derivative nodes after all function values, with labels prefixed by
@@ -95,8 +121,13 @@
 #' # Exact continuous-time penalties with and without derivative nodes
 #' time <- c(0, 0.1, 0.5, 1.2, 2)
 #' p7 <- mrf_penalty(time, model = "cprw2", range = 1)
-#' p8 <- mrf_penalty(time, model = "cprw2_d", range = 1)
-#' get_labels(p8)
+#' p8 <- mrf_penalty(time, model = "cprw2_d", range = 1, at_nodes = c(time, 0.8))
+#' # Map observations and prediction times to the same ordered levels
+#' grid <- get_obj(p8)
+#' labels <- get_labels(p8)
+#' node <- factor(labels[match(time, grid)], levels = labels)
+#' stopifnot(!anyNA(node), identical(levels(node), colnames(p8)))
+#' slope <- factor(labels[length(grid) + match(0.8, grid)], levels = labels)
 `mrf_penalty.numeric` <- function(
     object,
     model = c("rw1", "rw2", "rw2_d", "ar1", "ou", "prw2", "cprw2", "cprw2_d"),

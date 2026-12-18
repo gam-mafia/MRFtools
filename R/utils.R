@@ -173,11 +173,15 @@
   get_type(get_config(object))
 }
 
-#' @title Extract the original object used to construct an MRF penalty
+#' @title Extract the object stored with an MRF penalty
 #'
 #' @param object an object of class `"mrf_penalty"` or `"mrf_config"`.
 #'
-#' @return A length 1 character vector containing the type of MRF penalty.
+#' @return The object stored in the penalty configuration, or `NULL` if none
+#'   was stored. For `"prw2"`, `"cprw2"` and `"cprw2_d"` this is the sorted
+#'   numeric grid, including prediction locations supplied in `at_nodes`.
+#'   Each location appears once, including for `"cprw2_d"`, where [get_labels()]
+#'   also includes a second set of labels for derivatives.
 #'
 #' @export
 `get_obj` <- function(object) {

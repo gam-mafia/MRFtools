@@ -397,6 +397,13 @@ you can alternatively specify `rho`, the autoregressive root for one step.
 The discrete and continuous models give different correlations even on a
 regular grid. None of these models is cyclic.
 
+The returned penalty is a dense matrix. At 5,000 locations the joint
+`"cprw2_d"` matrix alone takes about 800 MB. Very close visits relative to
+the range, or poorly scaled slope units, can make the precision difficult
+to compute. A warning means *mgcv* may treat the penalty as rank deficient.
+If the calculation becomes unreliable, the constructor stops. Check the
+spacing, range and units before fitting.
+
 ### Predicting across a gap and beyond the last visit
 
 We simulate three measurements per visit. We want predictions on day 6,
@@ -414,27 +421,50 @@ predict_at <- c(6, 14, 18)
 nodes <- sort(unique(c(visits$day, predict_at)))
 ```
 
-We include the prediction times in the penalty and retain their factor levels
-when fitting. The proper penalty has full rank, so we can estimate an intercept
-without forcing the deviations at the observed times to sum to zero. A
-one-variable `ti()` term with `mc = FALSE` switches off this centring constraint.
-Setting `k = nrow(Q)` keeps one coefficient per node.
+The order of the factor levels must match the order of the columns of
+$Q$. We map each day to its position on the sorted grid and look up its
+label. This also works with custom labels. The constructor allows for
+roundoff when an observation uniquely matches a nearby `at_nodes` value.
+R's `match()` uses exact equality here, so we use the same grid values
+for the observations and predictions.
+
+```{r}
+#| label: proper-rw2-nodes
+as_node <- function(day, penalty, slope = FALSE) {
+  grid <- get_obj(penalty)
+  labels <- get_labels(penalty)
+  i <- match(day, grid)
+  stopifnot(!anyNA(i))
+  if (slope) {
+    stopifnot(length(labels) == 2L * length(grid))
+    i <- length(grid) + i
+  }
+  factor(labels[i], levels = labels)
+}
+```
+
+The proper penalty has full rank, so we can estimate an intercept without
+forcing the deviations at observed times to sum to zero. A one-variable
+`ti()` term with `mc = FALSE` switches off centring. We retain all levels,
+including days with no observations, and keep one coefficient per node.
 
 ```{r}
 #| label: proper-rw2-range
+fit_visits <- function(penalty) {
+  Q <- get_penalty(penalty)
+  dat <- transform(visits, node = as_node(day, penalty))
+  stopifnot(identical(levels(dat$node), colnames(Q)))
+  gam(
+    y ~ ti(node, bs = "mrf", k = nrow(Q), mc = FALSE, xt = list(penalty = Q)),
+    data = dat, method = "REML", drop.unused.levels = FALSE
+  )
+}
+
 predict_visits <- function(r) {
   penalty <- mrf_penalty(visits$day, model = "cprw2", range = r,
                          at_nodes = nodes)
-  Q <- get_penalty(penalty)
-  as_node <- function(day) {
-    factor(day, levels = get_obj(penalty), labels = get_labels(penalty))
-  }
-  fit <- gam(
-    y ~ ti(node, bs = "mrf", k = nrow(Q), mc = FALSE, xt = list(penalty = Q)),
-    data = transform(visits, node = as_node(day)),
-    method = "REML", drop.unused.levels = FALSE
-  )
-  new_visits <- data.frame(node = as_node(predict_at))
+  fit <- fit_visits(penalty)
+  new_visits <- data.frame(node = as_node(predict_at, penalty))
   p <- predict(fit, newdata = new_visits, se.fit = TRUE)
   tibble(range = r, day = predict_at, mean = p$fit, se = p$se.fit)
 }
@@ -449,11 +479,25 @@ The standard errors describe uncertainty in the fitted mean conditional on
 the chosen range. *mgcv* rescales penalties internally, so the raw smoothing
 parameters depend on the scaling of each penalty.
 
-For `"cprw2_d"`, keep all $2n$ factor levels even if every observation is
-a function value. With the default labels, use
-`factor(visits$day, levels = get_labels(penalty))`. The unused `d_` levels
-let us predict slopes. For example, to estimate the slope on day 6, predict
-at `"d_6"` with `type = "terms"` so that the intercept is excluded.
+For a `"prw2"` or `"cprw2"` penalty with just two nodes, *mgcv* resets
+`k = 2` in `ti()`. In that case use
+`s(node, bs = "re", xt = list(S = list(Q), rank = 2L))` in the formula
+to fit the same uncentred effect. This is a random-effect term, so
+`get_mrf()` cannot extract it.
+
+### Estimating a slope in the gap
+
+For `"cprw2_d"`, we keep all $2n$ levels even though we observed only
+function values. To obtain the slope on day 6, we use the corresponding
+derivative level and extract the smooth term so the intercept is excluded.
+
+```{r}
+#| label: proper-rw2-slope
+joint <- mrf_penalty(visits$day, model = "cprw2_d", range = 3, at_nodes = nodes)
+day6 <- data.frame(node = as_node(6, joint, slope = TRUE))
+p <- predict(fit_visits(joint), newdata = day6, type = "terms", se.fit = TRUE)
+tibble(day = 6, slope = p$fit[, "ti(node)"], se = p$se.fit[, "ti(node)"])
+```
 
 ## Phylogenetic smooths
 

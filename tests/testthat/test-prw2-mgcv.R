@@ -1,17 +1,31 @@
 test_that("a one-margin ti() fits the uncentred proper random walk", {
   skip_if_not_installed("mgcv")
 
+  # Observations and the supplied grid are in different, unsorted orders.
   # Leave a gap at the fourth node and forecast the final node.
-  observed <- rep(c(1:3, 5:7), each = 4L)
+  observed <- rep(c(7, 1, 3, 2, 6, 5), each = 4L)
+  supplied <- c(5, 2, 4, 8, 7, 1, 3, 6)
   predict_nodes <- function(nodes, model) {
     x <- nodes[observed]
-    penalty <- mrf_penalty(x, model = model, range = 2.5, at_nodes = nodes)
+    penalty <- mrf_penalty(
+      x, model = model, range = 2.5, at_nodes = nodes[supplied],
+      node_labels = letters[supplied]
+    )
     Q <- get_penalty(penalty)
     p <- nrow(Q)
+    grid <- get_obj(penalty)
+    labels <- get_labels(penalty)
+    as_node <- function(time, slope = FALSE) {
+      i <- match(time, grid)
+      if (slope) i <- i + length(grid)
+      factor(labels[i], levels = labels)
+    }
     dat <- data.frame(
-      node = factor(x, levels = get_labels(penalty)),
+      node = as_node(x),
       y = sin(2 * x) + rep(c(-0.1, 0, 0.1, 0), 6L)
     )
+    expect_identical(levels(dat$node), colnames(Q))
+    expect_identical(as.character(dat$node), letters[observed])
     fit <- mgcv::gam(
       y ~ ti(node, bs = "mrf", k = nrow(Q), mc = FALSE, xt = list(penalty = Q)),
       data = dat, drop.unused.levels = FALSE, method = "REML"
@@ -20,7 +34,7 @@ test_that("a one-margin ti() fits the uncentred proper random walk", {
     margin <- get_mrf(fit, "ti(node)")
     expect_s3_class(margin, "mrf.smooth")
     expect_equal(margin$xt$penalty, Q)
-    newdata <- data.frame(node = factor(nodes, levels = levels(dat$node)))
+    newdata <- data.frame(node = as_node(nodes))
     pred <- predict(fit, newdata, se.fit = TRUE)
 
     # Solve the Gaussian model directly with an unpenalised intercept.
@@ -38,8 +52,8 @@ test_that("a one-margin ti() fits the uncentred proper random walk", {
     expect_equal(as.numeric(pred$se.fit), se, tolerance = 1e-8)
     if (model == "cprw2_d") {
       # Predict the slope inside the gap, excluding the intercept.
-      slope_node <- paste0("d_", nodes[4L])
-      newdata <- data.frame(node = factor(slope_node, levels = levels(dat$node)))
+      newdata <- data.frame(node = as_node(nodes[4L], slope = TRUE))
+      expect_identical(as.character(newdata$node), "d_d")
       slope <- predict(fit, newdata, type = "terms", se.fit = TRUE)
       i <- 1L + length(nodes) + 4L
       expect_equal(as.numeric(slope$fit), beta[i], tolerance = 1e-8)
@@ -54,6 +68,27 @@ test_that("a one-margin ti() fits the uncentred proper random walk", {
   joint <- predict_nodes(nodes, "cprw2_d")
   expect_equal(joint$fit, values$fit, tolerance = 1e-5)
   expect_equal(joint$se.fit, values$se.fit, tolerance = 1e-5)
+})
+
+test_that("a random effect fits a two-node proper walk without centring", {
+  skip_if_not_installed("mgcv")
+
+  x <- rep(c(2, 0), each = 4L)
+  for (model in c("prw2", "cprw2")) {
+    Q <- get_penalty(mrf_penalty(x, model = model, range = 3))
+    dat <- data.frame(node = factor(x, levels = colnames(Q)),
+                      y = x + rep(c(-0.1, 0, 0.1, 0), 2L))
+    fit <- mgcv::gam(
+      y ~ s(node, bs = "re", xt = list(S = list(Q), rank = 2L)),
+      data = dat, method = "REML", sp = 0.4,
+      control = mgcv::gam.control(scalePenalty = FALSE)
+    )
+    X <- cbind(1, diag(2)[as.integer(dat$node), ])
+    P <- matrix(0, 3, 3)
+    P[-1, -1] <- 0.4 * Q
+    expected <- solve(crossprod(X) + P, crossprod(X, dat$y))
+    expect_equal(unname(coef(fit)), as.numeric(expected))
+  }
 })
 
 test_that("get_mrf extracts a direct MRF and rejects other smooths", {
