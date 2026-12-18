@@ -1,5 +1,5 @@
 Package: MRFtools
-Version: 0.0-6
+Version: 0.0-7
 Title: Tools for Constructing and Plotting Markov Random Fields in R for Graphical Data
 Authors@R: c(
     person(
