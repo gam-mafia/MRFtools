@@ -10,6 +10,7 @@ permissions: read-all
 
 jobs:
   document:
+    if: github.ref_type == 'branch'
     runs-on: ubuntu-latest
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -32,15 +33,31 @@ jobs:
           extra-packages: any::roxygen2
           needs: roxygen2
 
-      - name: Document
-        run: roxygen2::roxygenise()
-        shell: Rscript {0}
-
-      - name: Commit and push changes
+      - name: Document and push changes
+        shell: bash
         run: |
           git config --local user.name "$GITHUB_ACTOR"
           git config --local user.email "$GITHUB_ACTOR@users.noreply.github.com"
-          git add man/\* NAMESPACE DESCRIPTION
-          git commit -m "Update documentation" || echo "No changes to commit"
-          git pull --ff-only
-          git push origin
+
+          # Regenerate once if another push wins the race.
+          previous_tip=
+          for attempt in 1 2; do
+            git fetch origin "$GITHUB_REF"
+            tip=$(git rev-parse FETCH_HEAD)
+            if [[ "$tip" == "$previous_tip" ]]; then
+              break
+            fi
+            git switch --detach "$tip"
+            Rscript -e 'roxygen2::roxygenise()'
+            git add -- man/ NAMESPACE DESCRIPTION
+            if git diff --cached --quiet -I'^Config/roxygen2/version:'; then
+              echo "No documentation changes to publish."
+              exit 0
+            fi
+            git commit -m "Update documentation"
+            if git push origin "HEAD:$GITHUB_REF"; then
+              exit 0
+            fi
+            previous_tip=$tip
+          done
+          exit 1
