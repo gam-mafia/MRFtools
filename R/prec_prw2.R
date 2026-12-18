@@ -39,9 +39,16 @@ resolve_prw2_parameters <- function(model, grid, range, rho) {
   if (!is.finite(kappa) || !is.finite(range) || range <= 0) {
     stop("Cannot represent this `range` in the supplied units.", call. = FALSE)
   }
-  # Innovation variances shrink cubically relative to the unit marginal
-  # variance. Below this scale even the stationary boundary can be lost.
-  if (kappa * min(dists) < .Machine$double.eps^(1 / 3)) {
+  # A single pair of values loses precision quadratically. The discrete
+  # innovations and the continuous state innovations shrink cubically.
+  # Close continuous values are handled directly on the covariance scale.
+  uses_innovations <- model == "cprw2_d" || (model == "prw2" && length(dists) > 1L)
+  min_step <- if (uses_innovations) {
+    .Machine$double.eps^(1 / 3)
+  } else {
+    sqrt(.Machine$double.eps)
+  }
+  if (kappa * min(dists) < min_step) {
     stop("The `range` is too long relative to the smallest grid spacing ",
          "to construct a reliable precision matrix.", call. = FALSE)
   }
@@ -54,17 +61,34 @@ resolve_prw2_parameters <- function(model, grid, range, rho) {
   params
 }
 
-# For a positive definite Q, max(diag(Q)) * max(diag(solve(Q))) is a
-# lower bound on its condition number. The marginal variances are known.
-check_prw2_precision <- function(Q, max_variance) {
-  bound <- max(Matrix::diag(Q)) * max_variance
-  if (!is.finite(bound) || bound >= 1 / .Machine$double.eps) {
-    stop("The precision matrix is numerically singular. Check the `range`, ",
-         "grid spacing and covariate units.", call. = FALSE)
+stop_prw2_singular <- function(e = NULL) {
+  stop("The precision matrix is numerically singular. Check the `range`, ",
+       "grid spacing and covariate units.", call. = FALSE)
+}
+
+check_prw2_precision <- function(Q, variance_sum) {
+  # The largest eigenvalues of Q and its covariance are bounded by the
+  # maximum absolute row sum of Q and the known covariance trace. Skip the
+  # eigendecomposition when their product rules out numerical rank loss.
+  bound <- norm(Q, type = "I") * variance_sum
+  if (!is.finite(bound)) {
+    stop_prw2_singular()
   }
-  if (bound >= .Machine$double.eps^(-0.8)) {
-    warning("mgcv may treat this precision matrix as rank deficient. ",
-            "Check the `range`, grid spacing and covariate units.", call. = FALSE)
+  rank_tol <- .Machine$double.eps^0.8  # mgcv's full-rank MRF basis
+  if (bound < 1 / rank_tol) {
+    return(invisible(NULL))
+  }
+
+  ev <- eigen(Q, symmetric = TRUE, only.values = TRUE)$values
+  if (min(ev) <= .Machine$double.eps * max(ev)) {
+    stop_prw2_singular()
+  }
+  if (min(ev) <= rank_tol * max(ev)) {
+    # Near machine precision the smallest eigenvalue can have the wrong sign.
+    tryCatch(chol(Q), error = stop_prw2_singular)
+    warning("The precision matrix may be inaccurate and mgcv may treat it ",
+            "as rank deficient. Check the `range`, grid spacing and ",
+            "covariate units.", call. = FALSE)
   }
 }
 

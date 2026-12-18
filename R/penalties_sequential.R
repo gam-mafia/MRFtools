@@ -194,15 +194,16 @@
     pen <- if (model == "prw2") {
       prec_prw2(n, params$rho)
     } else {
-      prec_cprw2(diff(grid), params$kappa, derivs = model == "cprw2_d")
+      prec_cprw2(grid, params$kappa, derivs = model == "cprw2_d")
     }
-    max_variance <- if (model == "cprw2_d") max(1, params$kappa^2) else 1
-    check_prw2_precision(pen, max_variance)
+    pen <- as.matrix(pen)
+    variance_sum <- if (model == "cprw2_d") n * (1 + params$kappa^2) else n
+    check_prw2_precision(pen, variance_sum)
     config <- mrf_config(
       type = "sequential", model = model, params = params,
       node_labels = node_labels, delta = delta, obj = object
     )
-    return(as_mrf_penalty(as.matrix(pen), config))
+    return(as_mrf_penalty(pen, config))
   }
   
   #dealing with possible misspecification of end_dist, end_points for cyclic

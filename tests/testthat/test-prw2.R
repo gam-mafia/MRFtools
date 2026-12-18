@@ -30,6 +30,14 @@ test_that("the discrete PRW2 penalty approaches RW2 on the innovation scale", {
   expect_equal(unname(Q) * innovation_var, rw2, tolerance = 0.003)
 })
 
+test_that("a discrete stationary pair does not need a third innovation", {
+  rho <- 0.999995
+  Q <- get_penalty(mrf_penalty(1:2, "prw2", rho = rho))
+  pair <- diag(2)
+  pair[1, 2] <- pair[2, 1] <- 2 * rho / (1 + rho^2)
+  expect_equal(unname(solve(Q)), pair, tolerance = 1e-4)
+})
+
 test_that("a regular grid can have a large time origin", {
   x <- seq(0, 1, by = 0.1)
   reference <- mrf_penalty(x, "prw2", range = 0.5)
@@ -75,6 +83,33 @@ test_that("continuous innovations remain accurate at close and distant nodes", {
 
   distant <- mrf_penalty(c(0, 1000), "cprw2_d", range = sqrt(12))
   expect_equal(unname(get_penalty(distant)), diag(4))
+})
+
+test_that("marginalising slopes preserves covariance at isolated close pairs", {
+  grids <- list(c(0, 1, 1.00001, 2), c(0, 6.1e-6, 1, 2))
+  for (x in grids) {
+    Q <- get_penalty(mrf_penalty(x, "cprw2", range = sqrt(12)))
+    h <- abs(outer(x, x, "-"))
+    covariance <- (1 + h) * exp(-h)
+    expect_silent(chol(Q))
+    expect_lt(max(abs(solve(Q) - covariance)), 1e-4)
+    expect_lt(max(abs(Q %*% covariance - diag(length(x)))), 1e-4)
+  }
+})
+
+test_that("long ranges distinguish mgcv rank loss from numerical singularity", {
+  for (model in c("prw2", "cprw2", "cprw2_d")) {
+    expect_silent(mrf_penalty(1:100, model, range = 10))
+    expect_warning(
+      p <- mrf_penalty(1:100, model, range = 10000),
+      "mgcv.*rank deficient"
+    )
+    Q <- get_penalty(p)
+    expect_silent(chol(Q))
+    ev <- eigen(Q, symmetric = TRUE, only.values = TRUE)$values
+    expect_lt(min(ev), max(ev) * .Machine$double.eps^0.8)
+    expect_error(mrf_penalty(1:100, model, range = 150000), "numerically singular")
+  }
 })
 
 test_that("extreme ranges give explicit numerical diagnostics", {

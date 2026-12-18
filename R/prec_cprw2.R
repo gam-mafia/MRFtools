@@ -1,8 +1,19 @@
 # Exact Matern 3/2 state transitions for (f, f' / kappa). Both coordinates
 # have stationary variance one and the initial state has identity precision.
-prec_cprw2 <- function(dists, kappa, derivs = FALSE) {
-  n <- length(dists) + 1L
-  z <- kappa * dists
+prec_cprw2 <- function(grid, kappa, derivs = FALSE) {
+  n <- length(grid)
+  z <- kappa * diff(grid)
+
+  # For a close pair the Schur complement subtracts terms of order z^-3.
+  # Once roundoff on that scale exceeds sqrt(eps), work with the value
+  # covariance directly. The gamma survival function is (1 + z) exp(-z)
+  # and also handles lags that overflow to infinity.
+  if (!derivs && min(z) < .Machine$double.eps^(1 / 6)) {
+    lag <- kappa * abs(outer(grid, grid, "-"))
+    covariance <- stats::pgamma(lag, shape = 2, lower.tail = FALSE)
+    return(tryCatch(chol2inv(chol(covariance)), error = stop_prw2_singular))
+  }
+
   decay <- exp(-z)
   z_decay <- z * decay
   z_decay[is.infinite(z)] <- 0
